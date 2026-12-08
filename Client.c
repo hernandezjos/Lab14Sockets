@@ -1,67 +1,157 @@
 /**********************************************
-* Filename: TCP Client.c
-* Description: Basic TCP comms
-* Author: Bob Turney
-* Date: 3/7/2024
-* Note: gcc -o Client Client.c
-* ./Client
-* ./Server
+* @file: Client.c
+* @author: Joey Hernandez
+* @date 12/1/26
+* @brief Basic TCP communications (client) for simulated banking
+* compile: gcc -o Client Client.c
+* 
 ***********************************************/
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
+#include <limits.h>
 #include <sys/socket.h>
-#include <netdb.h>
-#include <netinet/ip.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+
 // define some constants
-#define MAX 256
-#define SERVER_HOST "localhost"
-#define SERVER_IP "172.28.103.78" //"127.0.0.1" $hostname -I
-#define BUFLEN 256
-#define SERVER_PORT 1234
-char line[BUFLEN];
-struct sockaddr_in server_addr;
-int sock, r;
-int client_init();
-int main (void)
+#define SERVER_IP "127.0.0.1"   //"127.0.0.1" $hostname -I
+#define SERVER_PORT 4321
+#define BUFLEN 256       
+
+static int client_init(const char *server_ip);
+static int send_msg(int sock, const char *msg);
+static int recv_msg(int sock, char *buf);
+static int read_account(int *acct);
+
+
+int main(int argc, char *argv[])
 {
-int n;
-char line[MAX], ans[MAX];
-client_init();
-while (strcmp(line,"quit")) // processing loop
-{
-printf("input a line\n");
-bzero(line, MAX);
-fgets(line, MAX, stdin);
-line[strlen(line)-1] = 0; //remove the \n
-n = write(sock, line, MAX);
-printf("client wrote %s\n", line);
-n = read(sock, ans, MAX);
-printf("client read %s\n", ans);
+  const char *server_ip = (argc > 1) ? argv[1] : SERVER_IP;
+  int sock = client_init(server_ip);
+  if (sock < 0) {
+    return 1;
+  }
+
+  int acct;
+  if (!read_account(&acct)) {
+    close(sock);
+    return 0;
+  }
+
+  char line[BUFLEN - 16];  
+  char request[BUFLEN];
+  char reply[BUFLEN];
+  char word[16];
+
+  while (1) {
+    printf("Enter command (withdraw <amount>, deposit <amount>, balance, exit): ");
+    fflush(stdout);
+    if (fgets(line, sizeof(line), stdin) == NULL) {
+      printf("\nEnd of input, disconnecting client\n");
+      break; // ctrl D to disconnect client 'exit' to close server aswell
+    }
+    line[strcspn(line, "\r\n")] = '\0'; // remove the \n
+
+    if (sscanf(line, "%15s", word) != 1) {
+      continue; 
+    }
+    snprintf(request, sizeof(request), "%d %s", acct, line);
+    if (send_msg(sock, request) < 0 || recv_msg(sock, reply) <= 0) {
+      printf("Lost connection to the server\n");
+      break;
+    }
+    printf("Server response: %s\n", reply);
+    if (strcmp(word, "exit") == 0) {
+      break;
+    }
+  }
+
+  close(sock);
+  return 0;
 }
-return 0;
+
+// Create the socket and connect to the server
+static int client_init(const char *server_ip) {
+  int sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (sock < 0) {
+    perror("socket call failed");
+    return -1;
+  }
+
+  struct sockaddr_in server_addr;
+  memset(&server_addr, 0, sizeof(server_addr));
+  server_addr.sin_family = AF_INET;
+  server_addr.sin_port = htons(SERVER_PORT);
+  if (inet_pton(AF_INET, server_ip, &server_addr.sin_addr) != 1) {
+    printf("Invalid server IP address: %s\n", server_ip);
+    close(sock);
+    return -1;
+  }
+
+  if (connect(sock, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
+    perror("connect failed (is the Server running?)");
+    close(sock);
+    return -1;
+  }
+  return sock;
 }
-int client_init()
-{
-printf("create stream socket\n");
-sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-if (sock < 0)
-{
-printf("socket call failed\n");
+
+// function to set account number
+static int read_account(int *acct) {
+  char line[BUFLEN];
+  while (1) {
+    printf("Enter account number: ");
+    fflush(stdout);
+    if (fgets(line, sizeof(line), stdin) == NULL) {
+      return 0;
+    }
+    char *end;
+    long value = strtol(line, &end, 10);
+    while (isspace((unsigned char)*end)) {
+      end++;
+    }
+    if (end != line && *end == '\0' && value > 0 && value <= INT_MAX) {
+      *acct = (int)value;
+      return 1;
+    }
+    printf("Invalid account number. Enter a positive whole number.\n");
+  }
 }
-printf("fill server address with host IP and Port number\n");
-server_addr.sin_family = AF_INET;
-server_addr.sin_addr.s_addr = htonl(INADDR_ANY);
-server_addr.sin_port = htons(SERVER_PORT);
-printf("connect to server");
-r = connect(sock, (struct sockaddr*)&server_addr, sizeof(server_addr));
-if (r<0)
-{
-printf("connect failed\n");
+
+//function to send message
+static int send_msg(int sock, const char *msg) {
+  char buf[BUFLEN];
+  memset(buf, 0, sizeof(buf));
+  strncpy(buf, msg, BUFLEN - 1);
+  size_t sent = 0;
+  while (sent < BUFLEN) {
+    ssize_t n = write(sock, buf + sent, BUFLEN - sent);
+    if (n <= 0) {
+      return -1;
+    }
+    sent += (size_t)n;
+  }
+  return 0;
 }
-printf("connected ok ...\n");
-printf("client init done\n");
+
+// function to recieve message
+static int recv_msg(int sock, char *buf)
+{
+  size_t got = 0;
+  while (got < BUFLEN) {
+    ssize_t n = read(sock, buf + got, BUFLEN - got);
+    if (n == 0) {
+      return 0;
+    }
+    if (n < 0) {
+      return -1;
+    }
+    got += (size_t)n;
+  }
+  buf[BUFLEN - 1] = '\0';
+  return 1;
 }

@@ -1,22 +1,25 @@
-CC=gcc
-CFLAGS=-c -Wall -Wextra -g
-LDFLAGS=
-SOURCES= Client.c Server.c
-OBJECTS=$(SOURCES:.c=.o)
-EXECUTABLE= 
+CC = gcc
+CFLAGS = -Wall -Wextra -g
+LDFLAGS =
 
-all: $(SOURCES) $(EXECUTABLE) 
+TARGETS = Client Server
+SOURCES = Client.c Server.c
+OBJECTS = $(SOURCES:.c=.o)
+
+all: $(TARGETS)
 
 # pull in dependency info for *existing* .o files
 -include $(OBJECTS:.o=.d)
 
-$(EXECUTABLE): $(OBJECTS)
-	$(CC) $(OBJECTS) $(LDFLAGS) -o $@
+Client: Client.o
+	$(CC) $< $(LDFLAGS) -o $@
 
-.c.o: 
-	$(CC) $(CFLAGS) $< -o $@
+Server: Server.o
+	$(CC) $< $(LDFLAGS) -o $@
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c $< -o $@
 	$(CC) -MM $< > $*.d
 
 clean:
-	rm -rf $(OBJECTS) $(EXECUTABLE) *.d
-
+	rm -f $(OBJECTS) $(TARGETS) *.d
